@@ -1228,9 +1228,34 @@ if (Test-Path $frontendEnvPath) {
 # Production static serve (low Node RAM) instead of npm start (webpack-dev-server).
 $frontendBuildIndex = Join-Path $FrontendPath "build\index.html"
 $frontendApiStamp = Join-Path $FrontendPath "build\.lms-api-url"
+$frontendPackageJson = Join-Path $FrontendPath "package.json"
+$frontendPackageLock = Join-Path $FrontendPath "package-lock.json"
+$frontendDependencyStamp = Join-Path $FrontendPath "node_modules\.lms-dependency-state"
 $viteModulePath = Join-Path $FrontendPath "node_modules\vite"
 $needFrontendBuild = $false
 $needNpmInstall = $false
+
+if ((Test-Path $frontendPackageJson) -and (Test-Path $frontendPackageLock)) {
+    try {
+        $expectedDependencyState = @(
+            (Get-FileHash -LiteralPath $frontendPackageJson -Algorithm SHA256).Hash
+            (Get-FileHash -LiteralPath $frontendPackageLock -Algorithm SHA256).Hash
+        ) -join "`n"
+        $installedDependencyState = if (Test-Path $frontendDependencyStamp) {
+            Get-Content -LiteralPath $frontendDependencyStamp -Raw
+        } else {
+            $null
+        }
+        if ($installedDependencyState -ne $expectedDependencyState) {
+            $needNpmInstall = $true
+            $needFrontendBuild = $true
+            Write-Host "[INFO] Frontend dependencies do not match package.json/package-lock.json - will run npm ci and rebuild" -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "[ERROR] Could not verify frontend dependency state: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+}
 
 if (-not (Test-Path $viteModulePath)) {
     $needNpmInstall = $true
@@ -1318,6 +1343,14 @@ if ($needNpmInstall) {
             Write-Host "Press any key to exit..."
             $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
         }
+        exit 1
+    }
+    try {
+        $packageJsonHash = (Get-FileHash -LiteralPath $frontendPackageJson -Algorithm SHA256).Hash
+        $packageLockHash = (Get-FileHash -LiteralPath $frontendPackageLock -Algorithm SHA256).Hash
+        Set-Content -LiteralPath $frontendDependencyStamp -Value "$packageJsonHash`n$packageLockHash" -NoNewline
+    } catch {
+        Write-Host "[ERROR] Could not record installed frontend dependency state: $($_.Exception.Message)" -ForegroundColor Red
         exit 1
     }
     Write-Host "[OK] npm ci completed" -ForegroundColor Green

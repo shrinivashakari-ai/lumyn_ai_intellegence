@@ -1048,7 +1048,9 @@ try {
 
 $packageJson = Join-Path $FrontendDir "package.json"
 if (Test-Path $packageJson) {
-    Write-Host "[INFO] Installing Node.js packages (always runs npm install)..." -ForegroundColor Yellow
+    $packageLock = Join-Path $FrontendDir "package-lock.json"
+    $npmCommand = if (Test-Path $packageLock) { "ci" } else { "install" }
+    Write-Host "[INFO] Installing Node.js packages with npm $npmCommand..." -ForegroundColor Yellow
     $nodeAvailable = $false
     try {
         $null = node --version 2>&1
@@ -1065,24 +1067,30 @@ if (Test-Path $packageJson) {
 
     Push-Location $FrontendDir
     try {
-        Write-Log "Running npm install in lutron_frontend"
+        Write-Log "Running npm $npmCommand in frontend"
         $windowTitle = "Lutron LMS Installation"
         try {
-            npm.cmd install
+            & npm.cmd $npmCommand
         } finally {
             $Host.UI.RawUI.WindowTitle = $windowTitle
         }
         if ($LASTEXITCODE -ne 0) {
-            throw "npm install failed with exit code $LASTEXITCODE"
+            throw "npm $npmCommand failed with exit code $LASTEXITCODE"
+        }
+        if (Test-Path $packageLock) {
+            $packageJsonHash = (Get-FileHash -LiteralPath $packageJson -Algorithm SHA256).Hash
+            $packageLockHash = (Get-FileHash -LiteralPath $packageLock -Algorithm SHA256).Hash
+            $dependencyStamp = Join-Path $FrontendDir "node_modules\.lms-dependency-state"
+            Set-Content -LiteralPath $dependencyStamp -Value "$packageJsonHash`n$packageLockHash" -NoNewline
         }
         Write-Host "[OK] Node.js packages installed" -ForegroundColor Green
     } catch {
-        Write-Log "ERROR: npm install failed - $_" "ERROR"
-        Write-Host "[ERROR] npm install failed: $_" -ForegroundColor Red
+        Write-Log "ERROR: Frontend package setup failed - $_" "ERROR"
+        Write-Host "[ERROR] Frontend package setup failed: $_" -ForegroundColor Red
         Write-Host ""
         Write-Host "Manual fix:" -ForegroundColor Yellow
         Write-Host ('  cd "' + $FrontendDir + '"') -ForegroundColor Cyan
-        Write-Host '  npm install' -ForegroundColor Cyan
+        Write-Host "  npm $npmCommand" -ForegroundColor Cyan
         Write-Host ""
         Write-Host "Press any key to exit..."
         $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
