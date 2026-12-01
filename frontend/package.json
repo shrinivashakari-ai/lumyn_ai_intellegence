@@ -133,6 +133,15 @@
     "websocket-driver": "0.7.5",
     "flatted": "3.4.2",
     "node-forge": "1.3.2",
-    "yaml": "2.8.3"
+    "yaml": "2.8.3",
+    "test-exclude": {
+      ".": "8.0.0",
+      "glob": "14.0.7",
+      "minimatch": "11.0.10"
+    },
+    "glob": {
+      ".": "14.0.7",
+      "minimatch": "11.0.10"
+    }
   }
 }

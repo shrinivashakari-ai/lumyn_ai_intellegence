@@ -98,10 +98,6 @@ export default defineConfig(({ mode }) => {
           find: 'pdfjs-dist',
           replacement: path.resolve(root, 'node_modules/pdfjs-dist'),
         },
-        {
-          find: '@mui/system',
-          replacement: path.resolve(root, 'node_modules/@mui/material/node_modules/@mui/system'),
-        },
       ],
     },
     build: {
