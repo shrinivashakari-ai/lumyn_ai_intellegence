@@ -1,0 +1,50 @@
+# Secrets and machine-specific configuration
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+*.crt
+*.key
+*.p12
+*.pfx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Node.js and generated assets
+node_modules/
+build/
+dist/
+coverage/
+.vite/
+
+# Local data, logs, and runtime state
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+backend/local_data/
+backend/.lumyn_server.pid
+
+# Local workspace and temporary artifacts
+.vscode/
+.idea/
+.tmp-lumyn-plan/
+lumyn-ai-implementation-plan*.zip
+frontend/test_output.txt
+backend/app/Pasted Image *
+
+# OS files
+.DS_Store
+Thumbs.db
