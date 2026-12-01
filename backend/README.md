@@ -197,8 +197,10 @@ health only; it does not imply every background service is healthy.
 psql -U postgres -d postgres -f backend\scripts\grant_intelligence_readonly_runtime_tables.sql
 ```
 
-  New read-only role setup also includes these tables in
-  `backend\scripts\create_intelligence_readonly_role.sql`.
+  The full LMS installer ensures current ORM tables exist before provisioning
+  the role with `backend\scripts\create_intelligence_readonly_role.sql`.
+  Manual deployments must create the required tables first; the role script
+  intentionally fails rather than silently granting an incomplete table set.
 - Install and run Ollama locally, install the configured MiniCPM5 model, and
   keep `INTELLIGENCE_OLLAMA_HOST` on loopback (`127.0.0.1` or `::1`). The
   provider rejects non-loopback hosts.

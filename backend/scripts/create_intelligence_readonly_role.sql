@@ -41,7 +41,18 @@ BEGIN
 END
 $$;
 
+\getenv intelligence_role_password LUMYN_INTELLIGENCE_DB_PASSWORD
+\if :{?intelligence_role_password}
+SELECT format(
+    'ALTER ROLE %I WITH PASSWORD %L',
+    'lumyn_intelligence_ro',
+    :'intelligence_role_password'
+)
+\gexec
+\else
 \password lumyn_intelligence_ro
+\endif
+\unset intelligence_role_password
 
 REVOKE ALL PRIVILEGES ON DATABASE lutron FROM lumyn_intelligence_ro;
 GRANT CONNECT ON DATABASE lutron TO lumyn_intelligence_ro;

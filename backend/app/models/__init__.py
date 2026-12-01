@@ -58,4 +58,5 @@ from .alert_type_display_settings import AlertTypeDisplaySetting
 from .fofp import FOFPShape, ZoneFloorplanPosition
 from .fofp_settings import FOFPSettings
 from .space_utilization_daily_fact import SpaceUtilizationDailyFact
+from .space_utilization_hourly_fact import SpaceUtilizationHourlyFact
 from .intelligence_interaction_log import IntelligenceInteractionLog

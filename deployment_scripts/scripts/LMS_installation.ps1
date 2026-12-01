@@ -170,6 +170,38 @@ function Invoke-NativeCommand {
     & $Command
 }
 
+function Set-EnvironmentSetting {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Value
+    )
+
+    $content = if (Test-Path -LiteralPath $Path) {
+        [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    } else {
+        ""
+    }
+
+    $pattern = "(?m)^\s*$([regex]::Escape($Name))\s*=.*$"
+    $replacement = "$Name=`"$Value`""
+    if ([regex]::IsMatch($content, $pattern)) {
+        $replaceEvaluator = [System.Text.RegularExpressions.MatchEvaluator]{
+            param($match)
+            $replacement
+        }.GetNewClosure()
+        $content = [regex]::Replace($content, $pattern, $replaceEvaluator)
+    } else {
+        if ($content -and -not $content.EndsWith("`n")) {
+            $content += "`r`n"
+        }
+        $content += "$replacement`r`n"
+    }
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($Path, $content, $utf8NoBom)
+}
+
 Set-LmsConsolePhase -Percent 5 -Status "Running pre-checks..."
 
 # Clear log file at start
@@ -2084,6 +2116,60 @@ except Exception as e:
     Write-Host "[OK] Database tables already exist" -ForegroundColor Green
 }
 
+# Existing installations can have the core users table while missing tables
+# introduced by newer application versions. Ensure every current ORM model
+# table exists on each install; create_all is idempotent and does not alter
+# existing tables.
+Write-Host "[INFO] Ensuring current application tables exist..." -ForegroundColor Yellow
+$ensureTablesScript = @"
+import os
+import sys
+import traceback
+
+backend_dir = r'$BackendDir'
+sys.path.insert(0, backend_dir)
+os.chdir(backend_dir)
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(r'$envFile', override=True)
+    from app.database.session import Base
+    from app.models import *
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    database_url = make_url(os.environ['LMS_INSTALL_DATABASE_URL'])
+    database_url = database_url.set(drivername='postgresql+psycopg2')
+    engine = create_engine(database_url, pool_pre_ping=True)
+    try:
+        Base.metadata.create_all(bind=engine)
+    finally:
+        engine.dispose()
+    print('Current application tables are present.')
+except Exception:
+    traceback.print_exc()
+    sys.exit(1)
+"@
+$previousInstallerDatabaseUrl = $env:LMS_INSTALL_DATABASE_URL
+try {
+    $env:LMS_INSTALL_DATABASE_URL = $databaseUrl
+    $ensureTablesOutput = Invoke-NativeCommand {
+        $ensureTablesScript | & $Script:pythonExe 2>&1 | Out-String
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-LmsTechnicalLog -Object $ensureTablesOutput
+        throw "Could not ensure current application tables (exit code $LASTEXITCODE)."
+    }
+    Write-Host "[OK] Current application tables are present" -ForegroundColor Green
+    Write-Log "Current application model tables ensured"
+} catch {
+    Write-Log "ERROR: Current application table initialization failed - $_" "ERROR"
+    Write-Host "[ERROR] Current application table initialization failed: $_" -ForegroundColor Red
+    exit 1
+} finally {
+    $env:LMS_INSTALL_DATABASE_URL = $previousInstallerDatabaseUrl
+}
+
 # Ensure required schema columns (like token_version) exist
 try {
     $env:PGPASSWORD = $Script:DBPassword
@@ -2095,6 +2181,52 @@ try {
     $env:PGPASSWORD = $null
 }
 Write-Host ""
+
+# Provision the restricted Intelligence role only after all mapped tables
+# exist, then save its generated connection URL without printing the secret.
+Write-Host "[INFO] Configuring the Intelligence read-only database role..." -ForegroundColor Yellow
+$roleScriptPath = Join-Path $BackendDir "scripts\create_intelligence_readonly_role.sql"
+if (-not (Test-Path -LiteralPath $roleScriptPath -PathType Leaf)) {
+    throw "Intelligence role provisioning script not found: $roleScriptPath"
+}
+
+$rolePasswordBytes = New-Object byte[] 32
+$rolePasswordRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+try {
+    $rolePasswordRng.GetBytes($rolePasswordBytes)
+} finally {
+    $rolePasswordRng.Dispose()
+}
+$intelligenceRolePassword = [Convert]::ToBase64String($rolePasswordBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+$intelligenceRoleUrl = "postgresql+psycopg2://lumyn_intelligence_ro:$([uri]::EscapeDataString($intelligenceRolePassword))@${DBHost}:${DBPort}/${DBName}"
+
+$previousPgPassword = $env:PGPASSWORD
+$previousIntelligenceRolePassword = $env:LUMYN_INTELLIGENCE_DB_PASSWORD
+try {
+    $env:PGPASSWORD = $Script:DBPassword
+    $env:LUMYN_INTELLIGENCE_DB_PASSWORD = $intelligenceRolePassword
+    $roleOutput = Invoke-NativeCommand {
+        & $psqlPath -U $Script:DBUsername -h $Script:DBHost -p $Script:DBPort -d postgres -f $roleScriptPath 2>&1
+    }
+    $roleExitCode = $LASTEXITCODE
+    if ($roleExitCode -ne 0) {
+        Write-LmsTechnicalLog -Object $roleOutput
+        throw "Intelligence role provisioning failed (exit code $roleExitCode)."
+    }
+
+    Set-EnvironmentSetting -Path $envFile -Name "INTELLIGENCE_DATABASE_URL" -Value $intelligenceRoleUrl
+    Set-EnvironmentSetting -Path $envFile -Name "INTELLIGENCE_OLLAMA_HOST" -Value "http://127.0.0.1:11434"
+    Set-EnvironmentSetting -Path $envFile -Name "INTELLIGENCE_OLLAMA_MODEL" -Value "hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M"
+    Write-Host "[OK] Intelligence read-only database role configured" -ForegroundColor Green
+    Write-Log "Intelligence read-only database role configured"
+} catch {
+    Write-Log "ERROR: Intelligence role configuration failed - $_" "ERROR"
+    Write-Host "[ERROR] Intelligence role configuration failed: $_" -ForegroundColor Red
+    exit 1
+} finally {
+    $env:PGPASSWORD = $previousPgPassword
+    $env:LUMYN_INTELLIGENCE_DB_PASSWORD = $previousIntelligenceRolePassword
+}
 
 # ============================================================
 #  STEP 8: Load Superadmin Configuration and Create Superadmin
